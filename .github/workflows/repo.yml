@@ -1,4 +1,4 @@
-name: Build custom linux-pf
+name: Build custom pacman repository
 
 on:
   schedule:
@@ -9,7 +9,9 @@ on:
     paths:
       - 'modprobed.db'
       - 'build.sh'
-      - '.github/workflows/build.yml'
+      - 'scripts/publish-repo.sh'
+      - 'scripts/create-release.sh'
+      - '.github/workflows/repo.yml'
   workflow_dispatch:
     inputs:
       force_build:
@@ -63,7 +65,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -89,41 +91,14 @@ jobs:
             archlinux:base-devel \
             bash /work/build.sh
 
-      - name: Publish packages to GitHub Release (repo tag)
+      - name: Publish packages to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_URL: https://aur.archlinux.org/packages/linux-pf
         run: |
-          TAG="repo"
-          BUILT_VER=$(cat out/version.txt)
-          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
-
-          if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" \
-              --title "Arch Linux Custom Repository (linux-pf)" \
-              --notes "Latest version: \`${BUILT_VER}\` (built ${BUILD_DATE})"
-          fi
-
-          # List existing .pkg.tar.zst assets before upload
-          OLD_PKGS=$(gh release view "${TAG}" --json assets --jq '.assets[].name | select(endswith(".pkg.tar.zst"))' || true)
-
-          # Upload new packages first, then update DB files
-          gh release upload "${TAG}" out/*.pkg.tar.zst --clobber
-          gh release upload "${TAG}" \
-            out/linux-pf-custom.db \
-            out/linux-pf-custom.db.tar.zst \
-            out/linux-pf-custom.files \
-            out/linux-pf-custom.files.tar.zst \
-            out/version.txt \
-            --clobber
-
-          # Remove superseded package files
-          NEW_PKGS=$(cd out && ls -1 *.pkg.tar.zst)
-          for old in ${OLD_PKGS}; do
-            if ! echo "${NEW_PKGS}" | grep -qx "${old}"; then
-              echo "Removing old asset: ${old}"
-              gh release delete-asset "${TAG}" "${old}" --yes || true
-            fi
-          done
-
-          gh release edit "${TAG}" \
-            --notes "Latest version: \`${BUILT_VER}\` (built ${BUILD_DATE})\n\nOptimized for x86-64-v4 (Ryzen 7 7840HS / Zen 4) + localmodconfig."
+          chmod +x scripts/publish-repo.sh scripts/create-release.sh
+          scripts/publish-repo.sh \
+            linux-pf-custom \
+            linux-pf \
+            "Arch Linux Custom Repository (linux-pf)" \
+            "Optimized for x86-64-v4 (Ryzen 7 7840HS / Zen 4) + localmodconfig."

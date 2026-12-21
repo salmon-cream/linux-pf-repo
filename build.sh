@@ -199,6 +199,7 @@ cp "${REPO_NAME}.files.tar.zst" "${REPO_NAME}.files"
 
 # Record the upstream AUR version (without local pkgrel suffix) so scheduled CI does not loop
 echo "${AUR_VER}-${AUR_REL}" > "${OUT_DIR}/version.txt"
+echo "${AUR_VER}-${AUR_REL}.${CUSTOM_REL_SUFFIX}" > "${OUT_DIR}/package-version.txt"
 
 ls -lh "${OUT_DIR}"
 echo "==> Build completed: $(cat "${OUT_DIR}/version.txt")"
