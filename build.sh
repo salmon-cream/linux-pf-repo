@@ -3,9 +3,25 @@ set -euo pipefail
 
 REPO_NAME="linux-pf-custom"
 ISA_LEVEL="${KBUILD_X86_64_ISA_LEVEL:-4}"
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 echo "==> Updating Arch container and installing build prerequisites..."
 pacman -Syu --noconfirm --needed base-devel git sudo python clang lld llvm ccache
+
+# Bump the local pkgrel suffix whenever build or publishing inputs change so
+# each distinct build gets its own immutable versioned release. Retrying the
+# same commit reuses the same suffix.
+if [[ "$(git -c safe.directory="${SCRIPT_DIR}" -C "${SCRIPT_DIR}" rev-parse --is-shallow-repository 2>/dev/null || true)" == "true" ]]; then
+  echo "ERROR: A full git history is required to determine the local pkgrel suffix" >&2
+  exit 1
+fi
+CUSTOM_REL_SUFFIX=$(git -c safe.directory="${SCRIPT_DIR}" -C "${SCRIPT_DIR}" \
+  rev-list --count HEAD -- build.sh modprobed.db scripts/ .github/workflows/ 2>/dev/null || true)
+if [[ ! "${CUSTOM_REL_SUFFIX}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: Could not determine the local pkgrel suffix from git history" >&2
+  exit 1
+fi
+echo "==> Local pkgrel suffix: ${CUSTOM_REL_SUFFIX}"
 
 # Create unprivileged builder user for makepkg
 if ! id -u builder &>/dev/null; then
@@ -35,15 +51,18 @@ echo "==> Target pf-kernel commit: ${REV}"
 # Capture upstream AUR version before appending local pkgrel suffix (for version.txt check)
 AUR_VER=$(grep -E '^pkgver=' PKGBUILD | cut -d= -f2 | tr -d "\"'")
 AUR_REL=$(grep -E '^pkgrel=' PKGBUILD | cut -d= -f2 | tr -d "\"'")
-CUSTOM_REL_SUFFIX="1"
 
 echo "==> Patching PKGBUILD (shallow git source + localmodconfig + Clang ThinLTO + DKMS deps)..."
-python3 - <<'PY'
+CUSTOM_REL_SUFFIX="${CUSTOM_REL_SUFFIX}" python3 - <<'PY'
+import os
 import re
 from pathlib import Path
 
 pkgbuild_path = Path("PKGBUILD")
 text = pkgbuild_path.read_text()
+suffix = os.environ["CUSTOM_REL_SUFFIX"]
+if not suffix.isdigit() or suffix.startswith("0"):
+    raise SystemExit(f"ERROR: Invalid local pkgrel suffix: {suffix!r}")
 
 # 1. Remove Codeberg archive URL (prone to HTTP 504 on large tarballs) and its SKIP checksum
 text_new, n1 = re.subn(
@@ -90,7 +109,7 @@ text_new = text_new.replace("ZSTD_CLEVEL=19", "ZSTD_CLEVEL=3")
 # 3. Append custom local pkgrel suffix so pacman -Syu upgrades over stock AUR pkgrel
 text_new, n_rel = re.subn(
     r"^(pkgrel=[^\n]+)$",
-    r"\1.1",
+    lambda match: f"{match.group(1)}.{suffix}",
     text_new,
     count=1,
     flags=re.MULTILINE,
@@ -199,6 +218,7 @@ cp "${REPO_NAME}.files.tar.zst" "${REPO_NAME}.files"
 
 # Record the upstream AUR version (without local pkgrel suffix) so scheduled CI does not loop
 echo "${AUR_VER}-${AUR_REL}" > "${OUT_DIR}/version.txt"
+echo "${AUR_VER}-${AUR_REL}.${CUSTOM_REL_SUFFIX}" > "${OUT_DIR}/package-version.txt"
 
 ls -lh "${OUT_DIR}"
 echo "==> Build completed: $(cat "${OUT_DIR}/version.txt")"
