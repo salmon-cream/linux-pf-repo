@@ -38,6 +38,7 @@ drm_exec
 drm_panel_backlight_quirks
 drm_suballoc_helper
 drm_ttm_helper
+exfat
 fat
 ftdi_sio
 gf128mul
